@@ -2,8 +2,9 @@
 
 A small educational blockchain implemented in Python to make the core data
 structures and validation rules easy to inspect. The project currently covers
-the chain and Proof-of-Work foundations, plus signed transactions and a
-balance-aware mempool.
+the chain and Proof-of-Work foundations, signed transactions and a
+balance-aware mempool, plus an HTTP peer-to-peer node with cumulative-work
+consensus.
 
 > This is a learning project, not production-ready financial software. Do not
 > use real funds or store valuable private keys in it.
@@ -24,6 +25,13 @@ balance-aware mempool.
   duplicate entries, nonce conflicts, and overspending.
 - Fee-prioritized transaction selection while preserving each sender's nonce
   order.
+- FastAPI node endpoints for status, balances, chain and mempool inspection,
+  signed transaction submission, mining, peer registration, block receipt,
+  and consensus resolution.
+- Best-effort HTTP gossip of transactions and blocks across registered peers
+  with short timeouts so offline peers do not stop local operations.
+- Fully validated fork resolution choosing the chain with the greatest
+  cumulative Proof-of-Work, not merely the most blocks.
 
 ## Architecture
 
@@ -49,8 +57,9 @@ pytest -v
 ```
 
 The tests cover deterministic hashing and blocks, numeric PoW and difficulty
-adjustment, signatures and tampering, balances, coinbase validation, and
-mempool behavior.
+adjustment, signatures and tampering, balances, coinbase validation, mempool
+behavior, node API endpoints, peer registration, gossip broadcasting, and
+fork resolution across both mocked and live multi-node test servers.
 
 ## Example: sign and validate a transaction
 
@@ -79,6 +88,5 @@ receive a valid coinbase reward before it can submit a transfer.
 
 ## Current scope
 
-Networking/API endpoints, persistent node storage, a CLI, Docker multi-node
-setup, and fork adoption are not implemented yet. See [AGENTS.md](./AGENTS.md)
-for the phase-by-phase project scope.
+Persistent node storage, a CLI, and Docker multi-node setup are not implemented
+yet. See [AGENTS.md](./AGENTS.md) for the phase-by-phase project scope.
