@@ -22,6 +22,9 @@ from src.core.pow import (
     mine_block,
     target_from_difficulty,
 )
+from src.core.transaction import BLOCK_SUBSIDY, Transaction
+
+_REWARD_ADDRESS = "a" * 64
 
 
 def _candidate_block(
@@ -33,7 +36,11 @@ def _candidate_block(
         index=1,
         previous_hash=ZERO_HASH,
         timestamp=timestamp,
-        transactions=[{"sender": "alice", "recipient": "bob", "amount": 5}],
+        transactions=[
+            Transaction.coinbase(
+                recipient=_REWARD_ADDRESS, amount=BLOCK_SUBSIDY, timestamp=timestamp
+            )
+        ],
         difficulty=difficulty,
         nonce=nonce,
     )
@@ -69,15 +76,21 @@ def _blocks_with_timestamps(
 def _mined_next(
     chain: Blockchain,
     timestamp: int,
-    transactions: list[dict] | None = None,
+    transactions: list[Transaction] | None = None,
 ) -> Block:
-    """Build and mine a block that validly extends ``chain``."""
+    """Build and mine a block with a coinbase that validly extends ``chain``."""
     difficulty = chain.next_difficulty
+    regular = transactions if transactions is not None else []
+    coinbase = Transaction.coinbase(
+        recipient=_REWARD_ADDRESS,
+        amount=BLOCK_SUBSIDY + sum(tx.fee for tx in regular),
+        timestamp=timestamp,
+    )
     block = Block(
         index=chain.tip.index + 1,
         previous_hash=chain.tip.hash,
         timestamp=timestamp,
-        transactions=transactions if transactions is not None else [],
+        transactions=[coinbase, *regular],
         difficulty=difficulty,
     )
     return mine_block(block, target_from_difficulty(difficulty))
@@ -88,11 +101,14 @@ def _unmined_child(chain: Blockchain) -> Block:
     difficulty = chain.next_difficulty
     timestamp = 1_000_000
     while True:
+        coinbase = Transaction.coinbase(
+            recipient=_REWARD_ADDRESS, amount=BLOCK_SUBSIDY, timestamp=timestamp
+        )
         block = Block(
             index=chain.tip.index + 1,
             previous_hash=chain.tip.hash,
             timestamp=timestamp,
-            transactions=[],
+            transactions=[coinbase],
             difficulty=difficulty,
         )
         if not is_valid_pow(block):

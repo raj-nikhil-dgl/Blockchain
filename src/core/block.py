@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from src.core.hashing import canonical_hash, merkle_root
+from src.core.transaction import Transaction
 
 ZERO_HASH = "0" * 64
 
@@ -14,8 +15,7 @@ ZERO_HASH = "0" * 64
 class Block:
     """A single block in the chain.
 
-    ``transactions`` holds JSON-serialisable transaction dictionaries for
-    now. ``merkle_root`` and ``hash`` are derived when the block is created;
+    ``merkle_root`` and ``hash`` are derived when the block is created;
     editing any field afterwards without recomputing them makes validation
     fail.
     """
@@ -23,7 +23,7 @@ class Block:
     index: int
     previous_hash: str
     timestamp: int
-    transactions: list[dict[str, Any]] = field(default_factory=list)
+    transactions: list[Transaction] = field(default_factory=list)
     difficulty: int = 0
     nonce: int = 0
     merkle_root: str = ""
@@ -36,8 +36,12 @@ class Block:
             self.hash = self.compute_hash()
 
     def compute_merkle_root(self) -> str:
-        """Return the Merkle root committing to the current transactions."""
-        leaf_hashes = [canonical_hash(tx) for tx in self.transactions]
+        """Return the Merkle root committing to the current transactions.
+
+        Each signed transaction's ``txid`` is already a deterministic hash of
+        its full payload, so it serves as the Merkle leaf.
+        """
+        leaf_hashes = [tx.txid for tx in self.transactions]
         return merkle_root(leaf_hashes)
 
     def header(self) -> dict[str, Any]:
@@ -66,7 +70,7 @@ class Block:
             "index": self.index,
             "previous_hash": self.previous_hash,
             "timestamp": self.timestamp,
-            "transactions": self.transactions,
+            "transactions": [tx.to_dict() for tx in self.transactions],
             "difficulty": self.difficulty,
             "nonce": self.nonce,
             "merkle_root": self.merkle_root,
@@ -84,7 +88,7 @@ class Block:
             index=data["index"],
             previous_hash=data["previous_hash"],
             timestamp=data["timestamp"],
-            transactions=[dict(tx) for tx in data["transactions"]],
+            transactions=[Transaction.from_dict(tx) for tx in data["transactions"]],
             difficulty=data["difficulty"],
             nonce=data["nonce"],
             merkle_root=data["merkle_root"],

@@ -22,24 +22,33 @@ from src.core.hashing import (
     sha256_hex,
 )
 from src.core.pow import INITIAL_DIFFICULTY, mine_block, target_from_difficulty
+from src.core.transaction import BLOCK_SUBSIDY, Transaction
+
+_REWARD_ADDRESS = "a" * 64
 
 
-def _tx(sender: str = "alice", recipient: str = "bob", amount: int = 10) -> dict:
-    return {"sender": sender, "recipient": recipient, "amount": amount}
+def _tx(sender: str = "alice", recipient: str = "bob", amount: int = 10) -> Transaction:
+    """An unsigned transaction object, enough for block hashing tests."""
+    return Transaction(sender=sender, recipient=recipient, amount=amount)
 
 
 def _mined_child(
     chain: Blockchain,
-    transactions: list[dict] | None = None,
     timestamp: int = 1_700_000_000,
+    coinbase_amount: int = BLOCK_SUBSIDY,
 ) -> Block:
-    """Create a valid, mined block that extends ``chain``."""
+    """Create a valid, mined block with a coinbase that extends ``chain``."""
     difficulty = chain.next_difficulty
+    coinbase = Transaction.coinbase(
+        recipient=_REWARD_ADDRESS,
+        amount=coinbase_amount,
+        timestamp=timestamp,
+    )
     block = Block(
         index=chain.tip.index + 1,
         previous_hash=chain.tip.hash,
         timestamp=timestamp,
-        transactions=transactions if transactions is not None else [],
+        transactions=[coinbase],
         difficulty=difficulty,
     )
     return mine_block(block, target_from_difficulty(difficulty))
@@ -48,9 +57,9 @@ def _mined_child(
 def _sample_chain() -> Blockchain:
     """Genesis plus three linked blocks, used by tamper tests."""
     chain = Blockchain()
-    chain.add_block(_mined_child(chain, [_tx(amount=10)], timestamp=100))
-    chain.add_block(_mined_child(chain, [_tx(amount=20)], timestamp=101))
-    chain.add_block(_mined_child(chain, [_tx(amount=30)], timestamp=102))
+    chain.add_block(_mined_child(chain, timestamp=100))
+    chain.add_block(_mined_child(chain, timestamp=101))
+    chain.add_block(_mined_child(chain, timestamp=102))
     return chain
 
 
@@ -159,7 +168,7 @@ def test_block_header_hash_commits_to_every_header_field() -> None:
     assert block.header() == expected_header
     assert block.hash == canonical_hash(expected_header)
     assert block.hash == block.compute_hash()
-    assert block.merkle_root == merkle_root([canonical_hash(tx)])
+    assert block.merkle_root == merkle_root([tx.txid])
 
 
 def test_changing_any_header_field_changes_the_block_hash() -> None:
@@ -236,9 +245,9 @@ def test_block_hash_depends_on_transaction_order() -> None:
     assert block_ab.hash != block_ba.hash
 
 
-def test_transaction_key_order_does_not_change_the_block_hash() -> None:
-    tx_one = {"sender": "alice", "recipient": "bob", "amount": 5}
-    tx_two = {"amount": 5, "recipient": "bob", "sender": "alice"}
+def test_identical_transactions_produce_identical_block_hashes() -> None:
+    tx_one = _tx(amount=5)
+    tx_two = _tx(amount=5)
     block_one = Block(
         index=1, previous_hash=ZERO_HASH, timestamp=100, transactions=[tx_one]
     )
@@ -314,9 +323,9 @@ def test_new_blockchain_contains_only_genesis() -> None:
 
 def test_add_block_extends_chain_with_valid_links() -> None:
     chain = Blockchain()
-    block_one = _mined_child(chain, [_tx(amount=10)], timestamp=100)
+    block_one = _mined_child(chain, timestamp=100)
     chain.add_block(block_one)
-    block_two = _mined_child(chain, [_tx(amount=20)], timestamp=101)
+    block_two = _mined_child(chain, timestamp=101)
     chain.add_block(block_two)
 
     assert chain.height == 2
@@ -354,7 +363,7 @@ def test_add_block_rejects_wrong_previous_hash() -> None:
 
 def test_add_block_rejects_mismatched_merkle_root() -> None:
     chain = Blockchain()
-    block = _mined_child(chain, [_tx()], timestamp=100)
+    block = _mined_child(chain, timestamp=100)
     block.merkle_root = "a" * 64
     with pytest.raises(ValueError, match="merkle_root"):
         chain.add_block(block)
@@ -363,7 +372,7 @@ def test_add_block_rejects_mismatched_merkle_root() -> None:
 
 def test_add_block_rejects_mismatched_hash() -> None:
     chain = Blockchain()
-    block = _mined_child(chain, [_tx()], timestamp=100)
+    block = _mined_child(chain, timestamp=100)
     block.hash = "b" * 64
     with pytest.raises(ValueError, match="hash"):
         chain.add_block(block)
@@ -374,14 +383,14 @@ def test_tampering_with_a_past_transaction_breaks_validation() -> None:
     chain = _sample_chain()
     assert chain.is_chain_valid()
 
-    chain.chain[1].transactions[0]["amount"] = 1_000_000
+    chain.chain[1].transactions[0].amount = 1_000_000
     assert not chain.is_chain_valid()
 
 
 def test_rehashing_a_tampered_past_block_still_breaks_the_next_link() -> None:
     chain = _sample_chain()
     tampered = chain.chain[1]
-    tampered.transactions[0]["amount"] = 1_000_000
+    tampered.transactions[0].amount = 1_000_000
     tampered.merkle_root = tampered.compute_merkle_root()
     tampered.hash = tampered.compute_hash()
 
@@ -418,6 +427,6 @@ def test_empty_chain_is_invalid() -> None:
 
 def test_constructor_rejects_an_invalid_chain() -> None:
     chain = _sample_chain()
-    chain.chain[1].transactions[0]["amount"] = 1_000_000
+    chain.chain[1].transactions[0].amount = 1_000_000
     with pytest.raises(ValueError, match="invalid chain"):
         Blockchain(chain.chain)
