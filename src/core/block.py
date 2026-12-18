@@ -24,6 +24,7 @@ class Block:
     previous_hash: str
     timestamp: int
     transactions: list[dict[str, Any]] = field(default_factory=list)
+    difficulty: int = 0
     nonce: int = 0
     merkle_root: str = ""
     hash: str = ""
@@ -51,6 +52,7 @@ class Block:
             "previous_hash": self.previous_hash,
             "timestamp": self.timestamp,
             "merkle_root": self.merkle_root,
+            "difficulty": self.difficulty,
             "nonce": self.nonce,
         }
 
@@ -65,6 +67,7 @@ class Block:
             "previous_hash": self.previous_hash,
             "timestamp": self.timestamp,
             "transactions": self.transactions,
+            "difficulty": self.difficulty,
             "nonce": self.nonce,
             "merkle_root": self.merkle_root,
             "hash": self.hash,
@@ -82,6 +85,7 @@ class Block:
             previous_hash=data["previous_hash"],
             timestamp=data["timestamp"],
             transactions=[dict(tx) for tx in data["transactions"]],
+            difficulty=data["difficulty"],
             nonce=data["nonce"],
             merkle_root=data["merkle_root"],
             hash=data["hash"],

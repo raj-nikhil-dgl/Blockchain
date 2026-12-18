@@ -21,31 +21,36 @@ from src.core.hashing import (
     merkle_root,
     sha256_hex,
 )
+from src.core.pow import INITIAL_DIFFICULTY, mine_block, target_from_difficulty
 
 
 def _tx(sender: str = "alice", recipient: str = "bob", amount: int = 10) -> dict:
     return {"sender": sender, "recipient": recipient, "amount": amount}
 
 
-def _make_block(
-    parent: Block,
+def _mined_child(
+    chain: Blockchain,
     transactions: list[dict] | None = None,
     timestamp: int = 1_700_000_000,
 ) -> Block:
-    return Block(
-        index=parent.index + 1,
-        previous_hash=parent.hash,
+    """Create a valid, mined block that extends ``chain``."""
+    difficulty = chain.next_difficulty
+    block = Block(
+        index=chain.tip.index + 1,
+        previous_hash=chain.tip.hash,
         timestamp=timestamp,
         transactions=transactions if transactions is not None else [],
+        difficulty=difficulty,
     )
+    return mine_block(block, target_from_difficulty(difficulty))
 
 
 def _sample_chain() -> Blockchain:
     """Genesis plus three linked blocks, used by tamper tests."""
     chain = Blockchain()
-    chain.add_block(_make_block(chain.tip, [_tx(amount=10)], timestamp=100))
-    chain.add_block(_make_block(chain.tip, [_tx(amount=20)], timestamp=101))
-    chain.add_block(_make_block(chain.tip, [_tx(amount=30)], timestamp=102))
+    chain.add_block(_mined_child(chain, [_tx(amount=10)], timestamp=100))
+    chain.add_block(_mined_child(chain, [_tx(amount=20)], timestamp=101))
+    chain.add_block(_mined_child(chain, [_tx(amount=30)], timestamp=102))
     return chain
 
 
@@ -148,6 +153,7 @@ def test_block_header_hash_commits_to_every_header_field() -> None:
         "previous_hash": ZERO_HASH,
         "timestamp": 100,
         "merkle_root": block.merkle_root,
+        "difficulty": 0,
         "nonce": 7,
     }
     assert block.header() == expected_header
@@ -200,6 +206,13 @@ def test_changing_any_header_field_changes_the_block_hash() -> None:
             transactions=[_tx()],
             nonce=8,
         ),
+        Block(
+            index=1,
+            previous_hash=ZERO_HASH,
+            timestamp=100,
+            transactions=[_tx()],
+            difficulty=1,
+        ),
     ]
     assert all(variant.hash != base.hash for variant in variants)
 
@@ -242,9 +255,11 @@ def test_block_round_trips_through_dict() -> None:
         previous_hash=ZERO_HASH,
         timestamp=123,
         transactions=[_tx()],
+        difficulty=2,
         nonce=4,
     )
     serialised = json.loads(json.dumps(block.to_dict()))
+    assert serialised["difficulty"] == 2
     restored = Block.from_dict(serialised)
     assert restored == block
 
@@ -282,6 +297,7 @@ def test_genesis_block_is_deterministic_and_well_formed() -> None:
     assert first.index == 0
     assert first.previous_hash == ZERO_HASH
     assert first.timestamp == GENESIS_TIMESTAMP
+    assert first.difficulty == INITIAL_DIFFICULTY
     assert first.nonce == GENESIS_NONCE
     assert first.transactions == []
     assert first.merkle_root == EMPTY_MERKLE_ROOT
@@ -298,9 +314,9 @@ def test_new_blockchain_contains_only_genesis() -> None:
 
 def test_add_block_extends_chain_with_valid_links() -> None:
     chain = Blockchain()
-    block_one = _make_block(chain.tip, [_tx(amount=10)], timestamp=100)
+    block_one = _mined_child(chain, [_tx(amount=10)], timestamp=100)
     chain.add_block(block_one)
-    block_two = _make_block(chain.tip, [_tx(amount=20)], timestamp=101)
+    block_two = _mined_child(chain, [_tx(amount=20)], timestamp=101)
     chain.add_block(block_two)
 
     assert chain.height == 2
@@ -338,7 +354,7 @@ def test_add_block_rejects_wrong_previous_hash() -> None:
 
 def test_add_block_rejects_mismatched_merkle_root() -> None:
     chain = Blockchain()
-    block = _make_block(chain.tip, [_tx()], timestamp=100)
+    block = _mined_child(chain, [_tx()], timestamp=100)
     block.merkle_root = "a" * 64
     with pytest.raises(ValueError, match="merkle_root"):
         chain.add_block(block)
@@ -347,7 +363,7 @@ def test_add_block_rejects_mismatched_merkle_root() -> None:
 
 def test_add_block_rejects_mismatched_hash() -> None:
     chain = Blockchain()
-    block = _make_block(chain.tip, [_tx()], timestamp=100)
+    block = _mined_child(chain, [_tx()], timestamp=100)
     block.hash = "b" * 64
     with pytest.raises(ValueError, match="hash"):
         chain.add_block(block)
