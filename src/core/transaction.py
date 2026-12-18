@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from src.core.hashing import canonical_hash, canonical_json
-from src.crypto.wallet import (
+from src.core.wallet import (
     Wallet,
     address_from_public_key,
     is_valid_address,
@@ -68,6 +68,11 @@ class Transaction:
     def txid(self) -> str:
         """Deterministic hash identifying this exact transaction payload."""
         return canonical_hash(self.to_dict())
+
+    @property
+    def tx_id(self) -> str:
+        """Alias for ``txid`` using the field spelling in transaction APIs."""
+        return self.txid
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation of the transaction."""

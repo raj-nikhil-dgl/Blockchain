@@ -6,6 +6,7 @@ import time
 from typing import Sequence
 
 from src.core.block import ZERO_HASH, Block
+from src.core.mempool import Mempool
 from src.core.pow import (
     INITIAL_DIFFICULTY,
     calculate_next_difficulty,
@@ -18,7 +19,7 @@ from src.core.transaction import (
     validate_coinbase_transaction,
     validate_standard_transaction,
 )
-from src.crypto.wallet import is_valid_address
+from src.core.wallet import is_valid_address
 
 # Fixed values make genesis deterministic: every node must start from the
 # exact same first block or peers could never agree on a shared history.
@@ -123,7 +124,7 @@ class Blockchain:
     """An ordered list of blocks starting from the canonical genesis block."""
 
     def __init__(self, chain: Sequence[Block] | None = None) -> None:
-        self._mempool: dict[str, Transaction] = {}
+        self._mempool = Mempool()
         if chain is None:
             self.chain: list[Block] = [create_genesis_block()]
         else:
@@ -154,7 +155,7 @@ class Blockchain:
     @property
     def mempool(self) -> list[Transaction]:
         """Snapshot of pending valid transactions in submission order."""
-        return list(self._mempool.values())
+        return self._mempool.transactions
 
     def _account_state(self) -> tuple[dict[str, int], dict[str, int]]:
         """Recompute confirmed balances and next nonces from chain history."""
@@ -201,68 +202,21 @@ class Blockchain:
             raise ValueError("Expected a Transaction")
         if tx.is_coinbase:
             raise ValueError("Coinbase transactions cannot be submitted to the mempool")
-        validate_standard_transaction(tx)
-
-        txid = tx.txid
-        if txid in self._mempool or txid in self._chain_txids():
-            raise ValueError("Transaction already exists (replay rejected)")
 
         balances, nonces = self._account_state()
-        pending_spent: dict[str, int] = {}
-        pending_counts: dict[str, int] = {}
-        for pending in self._mempool.values():
-            pending_spent[pending.sender] = (
-                pending_spent.get(pending.sender, 0) + pending.amount + pending.fee
-            )
-            pending_counts[pending.sender] = pending_counts.get(pending.sender, 0) + 1
-
-        expected_nonce = nonces.get(tx.sender, 0) + pending_counts.get(tx.sender, 0)
-        if tx.nonce != expected_nonce:
-            raise ValueError(
-                f"Invalid nonce for {tx.sender}: expected {expected_nonce}, "
-                f"got {tx.nonce} (replay/double-spend rejected)"
-            )
-
-        cost = tx.amount + tx.fee
-        available = balances.get(tx.sender, 0) - pending_spent.get(tx.sender, 0)
-        if available < cost:
-            raise ValueError(
-                f"Insufficient balance for {tx.sender}: available {available}, "
-                f"needs {cost}"
-            )
-
-        self._mempool[txid] = tx
-        return txid
+        return self._mempool.add_transaction(
+            tx,
+            balances=balances,
+            nonces=nonces,
+            confirmed_txids=self._chain_txids(),
+        )
 
     def _prune_mempool(self) -> None:
         """Drop pending transactions invalidated by a newly accepted block."""
         if not self._mempool:
             return
         balances, nonces = self._account_state()
-        chain_txids = self._chain_txids()
-        kept: dict[str, Transaction] = {}
-        spent: dict[str, int] = {}
-        counts: dict[str, int] = {}
-
-        for txid, tx in self._mempool.items():
-            if txid in chain_txids:
-                continue
-            try:
-                validate_standard_transaction(tx)
-            except (ValueError, TypeError):
-                continue
-            expected_nonce = nonces.get(tx.sender, 0) + counts.get(tx.sender, 0)
-            if tx.nonce != expected_nonce:
-                continue
-            cost = tx.amount + tx.fee
-            available = balances.get(tx.sender, 0) - spent.get(tx.sender, 0)
-            if available < cost:
-                continue
-            kept[txid] = tx
-            spent[tx.sender] = spent.get(tx.sender, 0) + cost
-            counts[tx.sender] = counts.get(tx.sender, 0) + 1
-
-        self._mempool = kept
+        self._mempool.prune(balances, nonces, self._chain_txids())
 
     def select_mempool_transactions(
         self, max_transactions: int | None = None
@@ -274,61 +228,12 @@ class Blockchain:
         executable next transactions, the highest fee wins (ties break by
         timestamp, then txid for determinism).
         """
-        if max_transactions is not None:
-            if (
-                isinstance(max_transactions, bool)
-                or not isinstance(max_transactions, int)
-                or max_transactions < 0
-            ):
-                raise ValueError(
-                    "max_transactions must be a non-negative integer or None"
-                )
-            if max_transactions == 0:
-                return []
-        if not self._mempool:
-            return []
-
         balances, nonces = self._account_state()
-        groups: dict[str, list[Transaction]] = {}
-        for tx in self._mempool.values():
-            groups.setdefault(tx.sender, []).append(tx)
-        for group in groups.values():
-            group.sort(key=lambda pending: pending.nonce)
-
-        selected: list[Transaction] = []
-        while max_transactions is None or len(selected) < max_transactions:
-            best_sender: str | None = None
-            best_tx: Transaction | None = None
-            best_key: tuple[int, int, str] | None = None
-
-            for sender, group in groups.items():
-                if not group:
-                    continue
-                candidate = group[0]
-                cost = candidate.amount + candidate.fee
-                if candidate.nonce != nonces.get(sender, 0):
-                    continue
-                if balances.get(sender, 0) < cost:
-                    continue
-                key = (-candidate.fee, candidate.timestamp, candidate.txid)
-                if best_key is None or key < best_key:
-                    best_key = key
-                    best_sender = sender
-                    best_tx = candidate
-
-            if best_sender is None or best_tx is None:
-                break
-
-            selected.append(best_tx)
-            cost = best_tx.amount + best_tx.fee
-            balances[best_sender] = balances.get(best_sender, 0) - cost
-            balances[best_tx.recipient] = (
-                balances.get(best_tx.recipient, 0) + best_tx.amount
-            )
-            nonces[best_sender] = nonces.get(best_sender, 0) + 1
-            groups[best_sender].pop(0)
-
-        return selected
+        return self._mempool.select_transactions(
+            balances,
+            nonces,
+            max_transactions=max_transactions,
+        )
 
     def create_candidate_block(
         self,
