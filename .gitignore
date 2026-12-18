@@ -1,0 +1,14 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Runtime node data (persisted chains, wallets, private keys)
+data/
+*.pem
+*.key
+.env
