@@ -413,3 +413,12 @@ def test_node_can_be_constructed_with_preloaded_chain_and_peers() -> None:
 
     with pytest.raises(ValueError):
         Node(http_timeout=0)
+
+
+def test_create_app_seeds_peers_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "PYCHAIN_PEERS",
+        "http://node2:8002, http://node3:8003/",
+    )
+    app = create_app()
+    assert app.state.node.peers == ["http://node2:8002", "http://node3:8003"]

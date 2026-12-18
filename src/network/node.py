@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Mapping, Sequence
 
@@ -336,9 +337,23 @@ class Node:
             )
 
 
+def _peers_from_environment() -> list[str]:
+    """Read optional comma-separated peer URLs from ``PYCHAIN_PEERS``."""
+    raw = os.environ.get("PYCHAIN_PEERS", "")
+    return [peer.strip() for peer in raw.split(",") if peer.strip()]
+
+
 def create_app(node: Node | None = None) -> FastAPI:
-    """Create the FastAPI application serving a given ``Node``."""
-    app_node = node if node is not None else Node()
+    """Create the FastAPI application serving a given ``Node``.
+
+    When no node is supplied, peer URLs are seeded from ``PYCHAIN_PEERS`` so
+    containerised deployments can pre-connect a small network at startup.
+    """
+    app_node = (
+        node
+        if node is not None
+        else Node(peers=_peers_from_environment())
+    )
     app = FastAPI(title="pychain-pow node", version="0.1.0")
     app.state.node = app_node
 
